@@ -1,0 +1,22 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ptrm-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ptrm_root_password
+      MYSQL_DATABASE: ptrm_db
+      MYSQL_USER: ptrm_user
+      MYSQL_PASSWORD: ptrm_dev_password_change_me
+    ports:
+      - "3306:3306"
+    volumes:
+      - ptrm_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  ptrm_mysql_data:
