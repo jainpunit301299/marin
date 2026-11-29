@@ -1,78 +1,89 @@
 # PTRM — Personal Trading Risk Manager
 
-PTRM is a personal trading risk management and trading intelligence platform built for Indian options traders.  
-**Current Phase:** Phase 1 Foundation (**Paper Trading Only** — live broker connections, live order execution, and AI execution are strictly disabled).
+PTRM is a personal trading risk management and trading intelligence terminal for Indian options traders (**Paper Trading Only** — live broker execution and AI order execution are strictly disabled at the backend boundary).
+
+Frontend and backend are cleanly separated into two completely independent TypeScript codebases served under a single production domain (`https://marine.vyapar1.com`):
+
+- **Frontend (`frontend/`)**: `https://marine.vyapar1.com/` (React 19, TypeScript, Vite, Tailwind CSS)
+- **Backend (`backend/`)**: `https://marine.vyapar1.com/api` (Node.js, Express, TypeScript, MySQL `mysql2`, Socket.IO)
 
 ---
 
-## Architecture Overview
+## Project Structure
 
-- **Monorepo (`npm workspaces`)**:
-  - `packages/shared` (`@ptrm/shared`): Shared TypeScript domain contracts, error codes, and Zod validation schemas.
-  - `apps/backend` (`@ptrm/backend`): Node.js + Express + TypeScript + MySQL (`mysql2`) + Socket.IO.
-  - `apps/frontend` (`@ptrm/frontend`): React + TypeScript + Vite + Tailwind CSS dark trading terminal.
-- **Dynamic AI Provider Architecture**: Registry + adapter pattern (`AnthropicClaudeAdapter`, `GoogleGeminiAdapter`) with AES-256-GCM encrypted API keys, normalized error handling, and permanently disabled trade execution.
-- **Dynamic Broker Architecture**: Broker-agnostic `IBrokerAdapter` + `BrokerRegistry` (`PaperSimBrokerAdapter`, `AngelOneBrokerAdapter`, `DhanBrokerAdapter`) with explicit capability matrices and Phase 1 live-execution guards.
-- **Independent Risk Engine**: Backend `DynamicRiskEngine` reads limits solely from user-configured `trading_risk_profiles` (zero hardcoded capital or risk percentages).
-
----
-
-## Prerequisites
-
-- **Node.js** `>= 20.0.0` (verified on `v24.16.0`)
-- **MySQL** `8.0+` (local installation or Docker via `docker-compose.yml`)
-
----
-
-## Setup & Installation
-
-1. **Install dependencies**:
-   ```bash
-   npm install
-   ```
-
-2. **Configure environment**:
-   ```bash
-   cp .env.example .env
-   ```
-   Update `DB_*`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and `ENCRYPTION_KEY` (64 hex chars / 32 bytes):
-   ```bash
-   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-   ```
-
-3. **Start MySQL** (if using Docker):
-   ```bash
-   docker compose up -d mysql
-   ```
-
-4. **Run database migrations & development seed**:
-   ```bash
-   npm run build:shared
-   npm run db:migrate
-   npm run db:seed
-   ```
-   Dev seed creates an optional local trader account (`trader@ptrm.local` / `PtrmDev@2026`) and an unconfigured `PAPER` risk profile.
-
-5. **Run in development**:
-   ```bash
-   npm run dev
-   ```
-   - Frontend: `http://localhost:5173`
-   - Backend API: `http://localhost:4000/api/v1/health`
+```text
+.
+├── frontend/                  # Standalone React + Vite SPA
+│   ├── public/                # Static public assets
+│   ├── src/
+│   │   ├── config/api.ts      # Centralized API & Socket path config (/api)
+│   │   ├── lib/api.ts         # HTTP client using API_CONFIG.baseUrl
+│   │   ├── lib/socket.ts      # Socket.IO client using /api/socket.io
+│   │   ├── shared/            # Frontend domain types & client Zod schemas
+│   │   ├── components/        # Layout shell, UI primitives, Plan Builder
+│   │   ├── pages/             # All terminal views
+│   │   └── tests/             # Frontend Vitest suite
+│   ├── .env.example
+│   ├── .env.production
+│   ├── package.json
+│   └── vite.config.ts
+│
+├── backend/                   # Standalone Node.js + Express + MySQL API
+│   ├── src/
+│   │   ├── config/            # Env validation & config (HOST=127.0.0.1)
+│   │   ├── db/                # MySQL pool, migrations, seed, E2E verifier
+│   │   ├── middleware/        # Auth JWT cookies, Zod validation, rate limits, error JSON
+│   │   ├── modules/           # Domain controllers, routes, services, repos, engines
+│   │   ├── realtime/          # Authenticated Socket.IO server (/api/socket.io)
+│   │   ├── shared/            # Domain contracts & backend Zod schemas
+│   │   ├── utils/             # AES-256-GCM crypto, logger, IST time utilities
+│   │   ├── app.ts             # Mounts routes at /api and /api/v1
+│   │   └── index.ts           # Binds HTTP server to HOST:PORT (private loopback)
+│   ├── .env.example
+│   └── package.json
+│
+├── deploy/
+│   ├── nginx/marine.vyapar1.com.conf
+│   └── pm2/ecosystem.config.cjs
+└── docker-compose.yml         # Optional local MySQL 8.0 container
+```
 
 ---
 
-## Verification Commands
+## Independent Backend Setup (`backend/`)
 
-- **Typecheck all workspaces**:
-  ```bash
-  npm run typecheck
-  ```
-- **Build all workspaces**:
-  ```bash
-  npm run build
-  ```
-- **Run unit & integration tests**:
-  ```bash
-  npm test
-  ```
+```bash
+cd backend
+npm install
+cp .env.example .env   # Fill DB credentials, JWT secrets, and 64-hex ENCRYPTION_KEY
+npm run typecheck
+npm run test
+npm run build
+npm run db:migrate:prod
+npm run start
+```
+
+Backend binds privately to `HOST=127.0.0.1` and `PORT` (configurable, e.g. `4000` or `3000`). Health check is available at `/api/health` (and `/api/v1/health`).
+
+---
+
+## Independent Frontend Setup (`frontend/`)
+
+```bash
+cd frontend
+npm install
+cp .env.example .env   # Uses VITE_API_BASE_URL=/api
+npm run typecheck
+npm run test
+npm run build          # Produces standalone static bundle in frontend/dist/
+npm run dev            # Local Vite dev server on http://localhost:5173 proxying /api
+```
+
+---
+
+## Production Routing (`marine.vyapar1.com`)
+
+See [deploy/nginx/marine.vyapar1.com.conf](deploy/nginx/marine.vyapar1.com.conf) and [deploy/pm2/ecosystem.config.cjs](deploy/pm2/ecosystem.config.cjs):
+
+- `https://marine.vyapar1.com/api/*` (and `/api/socket.io`) reverse-proxies to `http://127.0.0.1:4000` with `proxy_intercept_errors off` so backend JSON errors are preserved.
+- `https://marine.vyapar1.com/*` serves static assets from `frontend/dist` with `try_files $uri $uri/ /index.html;` so SPA refreshes on `/trading-plans`, `/analytics`, `/journal`, etc. work seamlessly.
